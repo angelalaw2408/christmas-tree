@@ -1,0 +1,1782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Starlight Christmas Tree — Interactive 3D &amp; Hand Gestures</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-deep: #030712;
+      --bg-mid: #081226;
+      --glass: rgba(10, 20, 42, 0.56);
+      --glass-border: rgba(168, 220, 255, 0.22);
+      --accent: #a8dcff;
+      --accent-strong: #5ba8ff;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 60% 35%, #0c1d3d 0%, #050b1a 55%, #02050c 100%);
+      color: #f6fbff;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      user-select: none;
+    }
+    #scene-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 1;
+      touch-action: none;
+      cursor: grab;
+    }
+    #scene-canvas:active { cursor: grabbing; }
+
+    /* Subtle Aurora Glow */
+    .aurora {
+      position: fixed;
+      inset: -15% -10% auto -10%;
+      height: 60vh;
+      pointer-events: none;
+      z-index: 0;
+      background:
+        radial-gradient(ellipse 55% 40% at 35% 30%, rgba(56, 189, 248, 0.14), transparent 70%),
+        radial-gradient(ellipse 45% 35% at 70% 25%, rgba(167, 139, 250, 0.10), transparent 70%);
+      filter: blur(40px);
+      animation: auroraDrift 18s ease-in-out infinite alternate;
+    }
+    @keyframes auroraDrift {
+      0% { transform: translate3d(-2%, 0, 0) scale(1); opacity: 0.75; }
+      100% { transform: translate3d(3%, 2%, 0) scale(1.06); opacity: 1; }
+    }
+
+    .font-display { font-family: 'Cinzel', Georgia, serif; }
+    .glass-panel {
+      background: var(--glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+    }
+    .btn-pill {
+      transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      border: 1px solid rgba(168, 220, 255, 0.2);
+      background: rgba(15, 29, 58, 0.62);
+    }
+    .btn-pill:hover {
+      background: rgba(91, 168, 255, 0.24);
+      border-color: rgba(168, 220, 255, 0.52);
+      transform: translateY(-1px);
+    }
+    .btn-pill.active {
+      background: linear-gradient(135deg, rgba(91, 168, 255, 0.45), rgba(168, 220, 255, 0.28));
+      border-color: rgba(246, 251, 255, 0.75);
+      box-shadow: 0 0 18px rgba(91, 168, 255, 0.38);
+      color: #ffffff;
+    }
+
+    input[type="range"].starlight-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(168, 220, 255, 0.22);
+      outline: none;
+    }
+    input[type="range"].starlight-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #f6fbff;
+      border: 2px solid #5ba8ff;
+      box-shadow: 0 0 10px rgba(91, 168, 255, 0.8);
+      cursor: pointer;
+    }
+
+    /* Capture Modes */
+    body.capture-with-text .hud-controls,
+    body.capture-with-text .cam-card {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    body.capture-tree-only .hud-controls,
+    body.capture-tree-only .hud-header,
+    body.capture-tree-only .cam-card {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    #exit-capture-btn {
+      display: none;
+    }
+    body.capture-with-text #exit-capture-btn,
+    body.capture-tree-only #exit-capture-btn {
+      display: inline-flex;
+    }
+  </style>
+</head>
+<body>
+  <div class="aurora"></div>
+  <canvas id="scene-canvas"></canvas>
+
+  <!-- UI Overlay -->
+  <div class="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-6">
+    <!-- Top Row: Greeting & Countdown + Top Utility Actions -->
+    <div class="flex flex-col md:flex-row md:items-start justify-between gap-3">
+      <!-- Greeting & Countdown -->
+      <div class="hud-header pointer-events-auto max-w-md transition-opacity duration-300">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full glass-panel text-[11px] uppercase tracking-[0.2em] text-sky-200/90 mb-2">
+          <span class="w-1.5 h-1.5 rounded-full bg-sky-300 animate-pulse"></span>
+          <span id="season-badge">Winter Starlight</span>
+        </div>
+        <h1 class="font-display text-2xl sm:text-4xl font-bold tracking-wide text-white drop-shadow-[0_2px_16px_rgba(91,168,255,0.45)] leading-tight">
+          Merry Christmas
+        </h1>
+        <p id="greeting-subtitle" class="text-xs sm:text-sm text-sky-100/80 mt-1 leading-relaxed">
+          Drag to orbit, click a gift under the tree, or use hand gestures to morph the starlight.
+        </p>
+
+        <!-- Countdown -->
+        <div class="mt-3 inline-flex items-center gap-2.5 sm:gap-3 px-3.5 py-2 rounded-2xl glass-panel text-xs">
+          <span class="text-sky-200/70 uppercase tracking-wider text-[10px]">Christmas</span>
+          <div class="flex items-center gap-2 font-mono text-sky-50 font-medium">
+            <span><strong id="cd-days" class="text-sm sm:text-base text-white">00</strong>d</span>
+            <span class="text-sky-300/50">:</span>
+            <span><strong id="cd-hours" class="text-sm sm:text-base text-white">00</strong>h</span>
+            <span class="text-sky-300/50">:</span>
+            <span><strong id="cd-mins" class="text-sm sm:text-base text-white">00</strong>m</span>
+            <span class="text-sky-300/50">:</span>
+            <span><strong id="cd-secs" class="text-sm sm:text-base text-white">00</strong>s</span>
+          </div>
+        </div>
+
+        <!-- Uploaded Photo Keepsake Frame -->
+        <div id="photo-keepsake" class="hidden mt-3 w-36 sm:w-44 glass-panel rounded-2xl p-2 border border-sky-200/30 shadow-xl cursor-pointer transition-transform hover:scale-[1.02]" title="Click to morph 3D particles into your photo">
+          <div class="rounded-xl overflow-hidden bg-slate-950/70 aspect-square">
+            <img id="keepsake-img" src="" alt="Your holiday photo" class="w-full h-full object-cover" />
+          </div>
+          <p id="keepsake-caption" class="mt-1.5 text-[11px] text-center text-sky-100/90 font-medium truncate px-1">Warmest Wishes</p>
+        </div>
+      </div>
+
+      <!-- Top-Right Utility Bar + Webcam Preview -->
+      <div class="flex flex-col items-end gap-2.5">
+        <div class="hud-controls pointer-events-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 transition-opacity duration-300">
+          <button id="btn-camera" class="btn-pill px-3 py-1.5 rounded-full text-xs font-medium text-sky-50 flex items-center gap-1.5">
+            <span id="cam-dot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+            <span id="cam-btn-label">Enable Hand Gestures</span>
+          </button>
+          <button id="btn-music" class="btn-pill px-3 py-1.5 rounded-full text-xs font-medium text-sky-50 flex items-center gap-1.5" title="Toggle Music Box">
+            <span id="music-icon">🎵</span>
+            <span class="hidden sm:inline">Music</span>
+          </button>
+          <button id="btn-replay" class="btn-pill px-3 py-1.5 rounded-full text-xs font-medium text-sky-50" title="Replay Entrance">
+            ✨ Replay
+          </button>
+          <button id="btn-capture" class="btn-pill px-3 py-1.5 rounded-full text-xs font-medium text-sky-50" title="Cycle Capture Mode">
+            📷 <span id="capture-label" class="hidden sm:inline">Capture</span>
+          </button>
+          <button id="btn-settings" class="btn-pill px-3 py-1.5 rounded-full text-xs font-medium text-sky-50 flex items-center gap-1" title="Settings &amp; Add Your Picture">
+            <span>⚙️</span><span class="hidden sm:inline">Settings</span>
+          </button>
+          <button id="btn-fullscreen" class="btn-pill px-2.5 py-1.5 rounded-full text-xs font-medium text-sky-50" title="Fullscreen">
+            ⛶
+          </button>
+        </div>
+
+        <!-- Mini Camera Feed & Gesture Status -->
+        <div id="cam-card" class="cam-card hidden pointer-events-auto glass-panel rounded-2xl p-2 w-44 sm:w-48 transition-opacity duration-300">
+          <div class="relative rounded-xl overflow-hidden bg-slate-950/90 aspect-[4/3]">
+            <video id="webcam-video" class="w-full h-full object-cover -scale-x-100" playsinline muted></video>
+            <canvas id="hand-overlay" class="absolute inset-0 w-full h-full -scale-x-100 pointer-events-none"></canvas>
+            <div id="gesture-badge" class="absolute bottom-1.5 left-1.5 right-1.5 px-2 py-0.5 rounded-full bg-slate-950/75 border border-sky-300/25 text-[10px] text-sky-100 text-center truncate">
+              Show your hand…
+            </div>
+          </div>
+          <div class="mt-1.5 px-1 flex items-center justify-between text-[10px] text-sky-200/80">
+            <span>✊ Tree · 🖐️ Nebula · ✌️ Text · ☝️ Photo</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Controls Dock -->
+    <div class="flex flex-col items-center gap-2.5">
+      <!-- Exit Capture Mode Floating Button -->
+      <button id="exit-capture-btn" class="pointer-events-auto btn-pill px-4 py-1.5 rounded-full text-xs font-medium text-white shadow-lg">
+        Exit Capture Mode
+      </button>
+
+      <div class="hud-controls pointer-events-auto glass-panel rounded-2xl sm:rounded-full px-3 py-2.5 sm:px-5 sm:py-2.5 flex flex-wrap items-center justify-center gap-2 sm:gap-3 max-w-full transition-opacity duration-300">
+        <!-- Shape State Switcher -->
+        <div class="flex items-center gap-1.5" role="group" aria-label="Shape Mode">
+          <button data-shape="tree" class="shape-btn btn-pill active px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1">
+            <span>✊</span><span>Tree</span>
+          </button>
+          <button data-shape="nebula" class="shape-btn btn-pill px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1">
+            <span>🖐️</span><span>Nebula</span>
+          </button>
+          <button data-shape="greeting" class="shape-btn btn-pill px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1">
+            <span>✌️</span><span>Greeting</span>
+          </button>
+          <button id="btn-shape-photo" data-shape="photo" class="shape-btn hidden btn-pill px-3 py-1.5 rounded-full text-xs font-medium items-center gap-1">
+            <span>☝️</span><span>My Photo</span>
+          </button>
+        </div>
+
+        <div class="hidden sm:block w-px h-5 bg-sky-200/20"></div>
+
+        <!-- Spread Slider -->
+        <div class="flex items-center gap-2 px-1">
+          <span class="text-[11px] text-sky-200/80">Spread</span>
+          <input id="spread-slider" type="range" min="0" max="100" value="0" class="starlight-slider w-20 sm:w-24" />
+        </div>
+
+        <div class="hidden sm:block w-px h-5 bg-sky-200/20"></div>
+
+        <!-- Palette & Topper -->
+        <div class="flex items-center gap-1.5">
+          <button id="btn-palette" class="btn-pill px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5" title="Switch Color Palette">
+            <span id="palette-swatch" class="w-2.5 h-2.5 rounded-full bg-sky-400"></span>
+            <span id="palette-name">Ice Blue</span>
+          </button>
+          <button id="btn-topper" class="btn-pill px-3 py-1.5 rounded-full text-xs font-medium" title="Switch Tree Topper">
+            ⭐ Star
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gift Blessing Modal -->
+  <div id="wish-modal" class="fixed inset-0 z-30 hidden items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+    <div class="glass-panel rounded-3xl max-w-sm w-full p-6 text-center relative border border-sky-300/35">
+      <button id="close-wish" class="absolute top-3.5 right-4 text-sky-200/70 hover:text-white text-lg leading-none" aria-label="Close">✕</button>
+      <div id="wish-emoji" class="text-4xl mb-2">🎁</div>
+      <h2 id="wish-title" class="font-display text-xl font-bold text-white mb-2">A Holiday Blessing</h2>
+      <p id="wish-text" class="text-sm text-sky-100/90 leading-relaxed mb-5"></p>
+      <button id="next-wish" class="btn-pill active px-5 py-2 rounded-full text-xs font-medium">
+        Open Another Gift
+      </button>
+    </div>
+  </div>
+
+  <!-- Settings & Picture Modal -->
+  <div id="settings-modal" class="fixed inset-0 z-30 hidden items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+    <div class="glass-panel rounded-3xl max-w-md w-full p-6 relative border border-sky-300/35">
+      <button id="close-settings" class="absolute top-4 right-4 text-sky-200/70 hover:text-white text-lg leading-none" aria-label="Close Settings">✕</button>
+      <h2 class="font-display text-xl font-bold text-white mb-1">Personalize Your Tree</h2>
+      <p class="text-xs text-sky-200/75 mb-4">Add your own picture to display as a keepsake frame or morph the 3D starlight particles.</p>
+
+      <!-- Upload Picture -->
+      <div class="mb-4">
+        <label class="block text-xs font-medium text-sky-100 mb-2">Your Picture</label>
+        <input id="photo-input" type="file" accept="image/*" class="hidden" />
+        <div class="flex items-center gap-3">
+          <div class="w-16 h-16 rounded-2xl bg-slate-900/80 border border-sky-300/25 overflow-hidden flex items-center justify-center shrink-0">
+            <img id="settings-photo-preview" src="" alt="Preview" class="hidden w-full h-full object-cover" />
+            <span id="settings-photo-placeholder" class="text-2xl">🖼️</span>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button id="btn-upload-photo" type="button" class="btn-pill active px-3.5 py-2 rounded-full text-xs font-medium">
+              Choose Picture
+            </button>
+            <button id="btn-remove-photo" type="button" class="hidden btn-pill px-3.5 py-2 rounded-full text-xs font-medium text-rose-200 border-rose-300/30">
+              Remove
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Display Mode -->
+      <div class="mb-4">
+        <label class="block text-xs font-medium text-sky-100 mb-2">Picture Display Style</label>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button type="button" data-photomode="both" class="photo-mode-btn btn-pill active py-1.5 rounded-xl text-xs font-medium">Both</button>
+          <button type="button" data-photomode="frame" class="photo-mode-btn btn-pill py-1.5 rounded-xl text-xs font-medium">Frame Only</button>
+          <button type="button" data-photomode="particles" class="photo-mode-btn btn-pill py-1.5 rounded-xl text-xs font-medium">3D Particles</button>
+        </div>
+      </div>
+
+      <!-- Caption & Greeting -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
+        <div>
+          <label for="photo-caption-input" class="block text-xs font-medium text-sky-100 mb-1">Photo Caption</label>
+          <input id="photo-caption-input" type="text" maxlength="40" value="Warmest Wishes" class="w-full px-3 py-2 rounded-xl bg-slate-900/75 border border-sky-300/25 text-xs text-white focus:outline-none focus:border-sky-400" />
+        </div>
+        <div>
+          <label for="greeting-title-input" class="block text-xs font-medium text-sky-100 mb-1">Main Greeting</label>
+          <input id="greeting-title-input" type="text" maxlength="32" value="Merry Christmas" class="w-full px-3 py-2 rounded-xl bg-slate-900/75 border border-sky-300/25 text-xs text-white focus:outline-none focus:border-sky-400" />
+        </div>
+      </div>
+
+      <!-- Custom Gift Wishes -->
+      <div class="mb-4">
+        <label for="wishes-input" class="block text-xs font-medium text-sky-100 mb-1">Gift Box Wishes <span class="text-sky-300/60 font-normal">(one per line)</span></label>
+        <textarea id="wishes-input" rows="4" class="w-full px-3 py-2 rounded-xl bg-slate-900/75 border border-sky-300/25 text-xs text-white leading-relaxed focus:outline-none focus:border-sky-400 resize-none"></textarea>
+      </div>
+
+      <!-- Idle Letter Toggle & Preview -->
+      <div class="mb-5 flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl bg-slate-900/55 border border-sky-300/20">
+        <label class="flex items-center gap-2 text-xs text-sky-100 cursor-pointer">
+          <input id="idle-letter-toggle" type="checkbox" checked class="accent-sky-400 w-3.5 h-3.5 rounded" />
+          <span>Show letter when idle (18s)</span>
+        </label>
+        <button id="btn-preview-letter" type="button" class="btn-pill px-3 py-1 rounded-full text-[11px] font-medium text-sky-100">
+          Preview Letter
+        </button>
+      </div>
+
+      <div class="flex justify-end">
+        <button id="btn-done-settings" type="button" class="btn-pill active px-5 py-2 rounded-full text-xs font-medium">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Idle Mode Blurred Letter Overlay -->
+  <div id="idle-letter-overlay" class="fixed inset-0 z-40 hidden items-center justify-center p-5 bg-slate-950/55 backdrop-blur-md transition-opacity duration-700 opacity-0">
+    <div class="glass-panel rounded-3xl max-w-lg w-full p-7 sm:p-9 border border-sky-200/30 shadow-[0_24px_80px_rgba(0,0,0,0.65)] text-left relative">
+      <div class="text-sky-200/70 text-[11px] uppercase tracking-[0.22em] mb-4">A Note For Tonight</div>
+      <div class="space-y-4 text-sm sm:text-base text-sky-50/95 leading-relaxed font-light">
+        <p class="font-display text-lg sm:text-xl text-white">Dear stranger,</p>
+        <p>I don't know your name, or how this year has treated you.</p>
+        <p>Maybe you've been carrying things no one else can see. Maybe tonight you're far from home.</p>
+        <p>Either way, you've done well. Thank you for not giving up.</p>
+        <p class="font-medium text-sky-100 pt-1">Merry Christmas. The world is better with you in it.</p>
+      </div>
+      <p class="mt-6 text-[11px] text-sky-300/60 text-center tracking-wide">Move or tap anywhere to return to the tree</p>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 pointer-events-none opacity-0 transition-all duration-300 glass-panel px-4 py-2 rounded-full text-xs text-sky-50 whitespace-nowrap">
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================
+      // 1. PALETTES & WISHES
+      // =========================================================
+      const PALETTES = [
+        {
+          name: 'Ice Blue',
+          swatch: '#5ba8ff',
+          primary: new THREE.Color('#5ba8ff'),
+          secondary: new THREE.Color('#a8dcff'),
+          highlight: new THREE.Color('#f6fbff'),
+          garland: new THREE.Color('#ffe599'),
+          topper: new THREE.Color('#fff5cc')
+        },
+        {
+          name: 'Gold & Pine',
+          swatch: '#ffd166',
+          primary: new THREE.Color('#2ec486'),
+          secondary: new THREE.Color('#ffd166'),
+          highlight: new THREE.Color('#fffbeb'),
+          garland: new THREE.Color('#ff7b7b'),
+          topper: new THREE.Color('#ffe066')
+        },
+        {
+          name: 'Rose Frost',
+          swatch: '#f472b6',
+          primary: new THREE.Color('#f472b6'),
+          secondary: new THREE.Color('#fbcfe8'),
+          highlight: new THREE.Color('#fff5f7'),
+          garland: new THREE.Color('#fde68a'),
+          topper: new THREE.Color('#fff0f6')
+        },
+        {
+          name: 'Aurora',
+          swatch: '#34d399',
+          primary: new THREE.Color('#38bdf8'),
+          secondary: new THREE.Color('#34d399'),
+          highlight: new THREE.Color('#c4b5fd'),
+          garland: new THREE.Color('#f6fbff'),
+          topper: new THREE.Color('#a5f3fc')
+        }
+      ];
+
+      let WISHES = [
+        { emoji: '🎄', title: 'Peace & Wonder', text: 'May your winter nights glow with quiet warmth, bright company, and unexpected moments of magic.' },
+        { emoji: '✨', title: 'Starlight Wishes', text: 'Here is to clear skies, gentle snowfalls, and every dream you carry into the coming year.' },
+        { emoji: '❄️', title: 'Cozy Hearth', text: 'Wishing you hot cocoa by the window, laughter around the table, and restful days ahead.' },
+        { emoji: '🌟', title: 'Bright Horizons', text: 'May the year ahead bring steady courage, kind surprises, and reasons to celebrate every season.' },
+        { emoji: '🎁', title: 'Joyful Heart', text: 'The best gifts are never under the tree—they are the people who make every ordinary day shine.' }
+      ];
+      const WISH_EMOJIS = ['🎄', '✨', '❄️', '🌟', '🎁'];
+
+      // =========================================================
+      // 2. QUALITY DETECTION & SCENE SETUP
+      // =========================================================
+      function detectQuality() {
+        const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+        const narrow = window.innerWidth < 768;
+        const cores = navigator.hardwareConcurrency || 4;
+        if (cores <= 2) {
+          return { mainCount: 11500, snowCount: 550, starCount: 650, dprCap: 1.0, tier: 'low' };
+        }
+        if (isTouch || narrow) {
+          return { mainCount: 13500, snowCount: 700, starCount: 800, dprCap: 1.25, tier: 'mobile' };
+        }
+        return { mainCount: 22000, snowCount: 1100, starCount: 1200, dprCap: 1.5, tier: 'desktop' };
+      }
+
+      const QUALITY = detectQuality();
+      const canvas = document.getElementById('scene-canvas');
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY.dprCap));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+
+      const scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x040916, 0.022);
+
+      const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 120);
+      const camStart = new THREE.Vector3(-1.45, 2.85, 16.4);
+      const camTarget = new THREE.Vector3();
+
+      function updateCameraFraming() {
+        const aspect = window.innerWidth / window.innerHeight;
+        if (aspect >= 1.15) {
+          camTarget.set(-1.35, 3.85, 13.7);
+        } else {
+          camTarget.set(0, 3.65, 15.2);
+        }
+      }
+      updateCameraFraming();
+      camera.position.copy(camStart);
+
+      // Lights for gift boxes
+      const ambientLight = new THREE.AmbientLight(0xa8dcff, 0.75);
+      scene.add(ambientLight);
+      const keyLight = new THREE.PointLight(0x88ccff, 1.4, 24);
+      keyLight.position.set(3, 7, 5);
+      scene.add(keyLight);
+      const warmFill = new THREE.PointLight(0xffd9a0, 0.9, 16);
+      warmFill.position.set(-3, 2, 4);
+      scene.add(warmFill);
+
+      // Soft circular glow sprite texture
+      function createGlowTexture() {
+        const size = 64;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const ctx = c.getContext('2d');
+        const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+        g.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+        g.addColorStop(0.22, 'rgba(235, 248, 255, 0.85)');
+        g.addColorStop(0.55, 'rgba(130, 195, 255, 0.25)');
+        g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, size, size);
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      }
+      const glowTex = createGlowTexture();
+
+      // =========================================================
+      // 3. PARTICLE TARGET GENERATORS (TREE, NEBULA, GREETING)
+      // =========================================================
+      const N = QUALITY.mainCount;
+      const treeTargets = new Float32Array(N * 3);
+      const nebulaTargets = new Float32Array(N * 3);
+      const greetingTargets = new Float32Array(N * 3);
+      const photoTargets = new Float32Array(N * 3);
+      const photoColors = new Float32Array(N * 3);
+      const paletteColors = new Float32Array(N * 3);
+      let hasUserPhoto = false;
+      let photoDisplayMode = 'both'; // 'both' | 'frame' | 'particles'
+      const colorWeights = new Float32Array(N * 2); // [mixFactor, role: 0=body,1=garland,2=topper]
+
+      // 3A. Christmas Tree Geometry: 12 tiers, height 6.8, base max radius 2.75
+      function generateTreeTargets() {
+        const treeHeight = 6.8;
+        const baseY = 0.78;
+        const maxRadius = 2.75;
+        const tiers = 12;
+
+        const bodyCount = Math.floor(N * 0.84);
+        const garlandCount = Math.floor(N * 0.11);
+        const topperStart = bodyCount + garlandCount;
+
+        // Branch tiers
+        for (let i = 0; i < bodyCount; i++) {
+          const tierIdx = Math.floor(Math.random() * tiers);
+          const tNorm = tierIdx / (tiers - 1); // 0 bottom -> 1 top
+          const tierBaseY = baseY + tNorm * (treeHeight - baseY - 0.35);
+          const branchesInTier = Math.round(15 - tNorm * 9); // 15 -> 6
+          const branchIdx = Math.floor(Math.random() * branchesInTier);
+          const stagger = (tierIdx % 2) * (Math.PI / branchesInTier);
+          const branchAngle = (branchIdx / branchesInTier) * Math.PI * 2 + stagger + (Math.random() - 0.5) * 0.14;
+
+          const tierMaxR = maxRadius * Math.pow(1 - tNorm * 0.88, 0.92);
+          const altScale = branchIdx % 2 === 0 ? 1.0 : 0.76;
+          const rFrac = Math.pow(Math.random(), 0.72);
+          const r = rFrac * tierMaxR * altScale;
+
+          // Droop slightly toward tip + needles scatter
+          const droop = -0.22 * rFrac * (1 - tNorm * 0.45);
+          const spreadWidth = 0.14 + 0.16 * (1 - rFrac);
+          const perpAngle = branchAngle + Math.PI / 2;
+          const latJitter = (Math.random() - 0.5) * spreadWidth;
+
+          const x = Math.cos(branchAngle) * r + Math.cos(perpAngle) * latJitter;
+          const z = Math.sin(branchAngle) * r + Math.sin(perpAngle) * latJitter;
+          const y = tierBaseY + droop + (Math.random() - 0.5) * 0.18;
+
+          treeTargets[i * 3] = x;
+          treeTargets[i * 3 + 1] = y;
+          treeTargets[i * 3 + 2] = z;
+
+          colorWeights[i * 2] = Math.min(1, rFrac * 0.85 + Math.random() * 0.25);
+          colorWeights[i * 2 + 1] = 0; // body
+        }
+
+        // Spiral Garland
+        const turns = 5.2;
+        for (let i = bodyCount; i < topperStart; i++) {
+          const u = (i - bodyCount) / garlandCount;
+          const y = baseY + u * (treeHeight - baseY - 0.25);
+          const r = maxRadius * Math.pow(1 - u * 0.90, 0.92) * 1.03;
+          const angle = u * turns * Math.PI * 2;
+          const jitter = 0.055;
+          treeTargets[i * 3] = Math.cos(angle) * r + (Math.random() - 0.5) * jitter;
+          treeTargets[i * 3 + 1] = y + (Math.random() - 0.5) * jitter;
+          treeTargets[i * 3 + 2] = Math.sin(angle) * r + (Math.random() - 0.5) * jitter;
+
+          colorWeights[i * 2] = 0.9;
+          colorWeights[i * 2 + 1] = 1; // garland
+        }
+
+        // Topper (Star or Heart)
+        assignTopperTargets('star');
+      }
+
+      function assignTopperTargets(mode) {
+        const bodyCount = Math.floor(N * 0.84);
+        const garlandCount = Math.floor(N * 0.11);
+        const topperStart = bodyCount + garlandCount;
+        const topperCount = N - topperStart;
+        const topY = 7.12;
+
+        for (let k = 0; k < topperCount; k++) {
+          const i = topperStart + k;
+          let x = 0, y = 0, z = 0;
+
+          if (mode === 'heart') {
+            const t = (k / topperCount) * Math.PI * 2;
+            const scale = 0.032 * (0.7 + 0.3 * Math.random());
+            const hx = 16 * Math.pow(Math.sin(t), 3);
+            const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+            x = hx * scale + (Math.random() - 0.5) * 0.04;
+            y = topY + hy * scale + (Math.random() - 0.5) * 0.04;
+            z = (Math.random() - 0.5) * 0.16;
+          } else {
+            // 5-pointed 3D star
+            const points = 5;
+            const seg = k % (points * 2);
+            const a1 = (seg / (points * 2)) * Math.PI * 2 - Math.PI / 2;
+            const a2 = ((seg + 1) / (points * 2)) * Math.PI * 2 - Math.PI / 2;
+            const r1 = seg % 2 === 0 ? 0.52 : 0.22;
+            const r2 = (seg + 1) % 2 === 0 ? 0.52 : 0.22;
+            const f = Math.random();
+            const fill = Math.sqrt(Math.random());
+            x = (Math.cos(a1) * r1 * (1 - f) + Math.cos(a2) * r2 * f) * fill;
+            y = topY + (Math.sin(a1) * r1 * (1 - f) + Math.sin(a2) * r2 * f) * fill;
+            z = (Math.random() - 0.5) * 0.18 * (1 - fill * 0.5);
+          }
+
+          treeTargets[i * 3] = x;
+          treeTargets[i * 3 + 1] = y;
+          treeTargets[i * 3 + 2] = z;
+          colorWeights[i * 2] = 1.0;
+          colorWeights[i * 2 + 1] = 2; // topper
+        }
+      }
+
+      // 3B. Nebula / Starlight Scatter: 55% spiral arms, 30% clusters, 15% free stardust
+      function generateNebulaTargets() {
+        const armEnd = Math.floor(N * 0.55);
+        const clusterEnd = Math.floor(N * 0.85);
+        const clusters = [];
+        for (let c = 0; c < 7; c++) {
+          const ang = (c / 7) * Math.PI * 2;
+          const dist = 2.0 + Math.random() * 3.2;
+          clusters.push({
+            x: Math.cos(ang) * dist,
+            y: 3.4 + (Math.random() - 0.5) * 3.0,
+            z: Math.sin(ang) * dist
+          });
+        }
+
+        for (let i = 0; i < N; i++) {
+          let x, y, z;
+          if (i < armEnd) {
+            const arm = i % 3;
+            const t = Math.pow(Math.random(), 0.78);
+            const radius = 0.5 + t * 6.8;
+            const angle = arm * ((Math.PI * 2) / 3) + t * 3.4 + (Math.random() - 0.5) * 0.55;
+            x = Math.cos(angle) * radius;
+            z = Math.sin(angle) * radius;
+            y = 3.5 + (Math.random() - 0.5) * (1.8 - t * 0.9) + Math.sin(t * Math.PI) * 0.5;
+          } else if (i < clusterEnd) {
+            const cl = clusters[i % clusters.length];
+            const r = Math.pow(Math.random(), 0.6) * 1.35;
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos(2 * Math.random() - 1);
+            x = cl.x + r * Math.sin(phi) * Math.cos(theta);
+            y = cl.y + r * Math.sin(phi) * Math.sin(theta);
+            z = cl.z + r * Math.cos(phi);
+          } else {
+            x = (Math.random() - 0.5) * 14.0;
+            y = 3.5 + (Math.random() - 0.5) * 8.5;
+            z = (Math.random() - 0.5) * 11.0;
+          }
+          nebulaTargets[i * 3] = x;
+          nebulaTargets[i * 3 + 1] = y;
+          nebulaTargets[i * 3 + 2] = z;
+        }
+      }
+
+      // 3C. Particle Greeting Text ("Merry Christmas")
+      function generateGreetingTargets() {
+        const w = 640;
+        const h = 260;
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '700 84px Cinzel, Georgia, serif';
+        ctx.fillText('Merry', w / 2, h * 0.34);
+        ctx.font = '700 82px Cinzel, Georgia, serif';
+        ctx.fillText('Christmas', w / 2, h * 0.70);
+
+        const img = ctx.getImageData(0, 0, w, h).data;
+        const pts = [];
+        for (let py = 0; py < h; py += 2) {
+          for (let px = 0; px < w; px += 2) {
+            if (img[(py * w + px) * 4] > 128) {
+              pts.push([
+                (px - w / 2) * 0.0155,
+                3.7 + (h / 2 - py) * 0.0155
+              ]);
+            }
+          }
+        }
+
+        const textMainCount = Math.floor(N * 0.85);
+        for (let i = 0; i < N; i++) {
+          if (i < textMainCount && pts.length > 0) {
+            const p = pts[i % pts.length];
+            greetingTargets[i * 3] = p[0] + (Math.random() - 0.5) * 0.035;
+            greetingTargets[i * 3 + 1] = p[1] + (Math.random() - 0.5) * 0.035;
+            greetingTargets[i * 3 + 2] = (Math.random() - 0.5) * 0.28;
+          } else {
+            // Ambient halo stars around text
+            const a = Math.random() * Math.PI * 2;
+            const r = 3.2 + Math.random() * 3.6;
+            greetingTargets[i * 3] = Math.cos(a) * r * 1.4;
+            greetingTargets[i * 3 + 1] = 3.7 + Math.sin(a) * r * 0.65;
+            greetingTargets[i * 3 + 2] = -1.5 + (Math.random() - 0.5) * 3.0;
+          }
+        }
+      }
+
+      generateTreeTargets();
+      generateNebulaTargets();
+      generateGreetingTargets();
+
+      // =========================================================
+      // 4. MAIN PARTICLE CLOUD, STARS, SNOW & GIFTS
+      // =========================================================
+      const rootGroup = new THREE.Group();
+      scene.add(rootGroup);
+
+      const positions = new Float32Array(N * 3);
+      const colors = new Float32Array(N * 3);
+      const scatterDirs = new Float32Array(N * 3);
+
+      for (let i = 0; i < N; i++) {
+        // Start from a wide stardust swirl for entrance animation
+        positions[i * 3] = nebulaTargets[i * 3] * 1.3;
+        positions[i * 3 + 1] = nebulaTargets[i * 3 + 1] + 2.0;
+        positions[i * 3 + 2] = nebulaTargets[i * 3 + 2] * 1.3;
+
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        const speed = 1.2 + Math.random() * 3.5;
+        scatterDirs[i * 3] = Math.sin(phi) * Math.cos(theta) * speed;
+        scatterDirs[i * 3 + 1] = Math.sin(phi) * Math.sin(theta) * speed * 0.7;
+        scatterDirs[i * 3 + 2] = Math.cos(phi) * speed;
+      }
+
+      const mainGeo = new THREE.BufferGeometry();
+      mainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      mainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+      const mainMat = new THREE.PointsMaterial({
+        size: QUALITY.tier === 'desktop' ? 0.115 : 0.14,
+        map: glowTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+
+      const mainPoints = new THREE.Points(mainGeo, mainMat);
+      rootGroup.add(mainPoints);
+
+      // 3D Photo Plane that materializes from the particles in 'photo' mode
+      const photoPlaneGeo = new THREE.PlaneGeometry(1, 1);
+      const photoPlaneMat = new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const photoPlaneMesh = new THREE.Mesh(photoPlaneGeo, photoPlaneMat);
+      photoPlaneMesh.position.set(0, 3.6, 0);
+      photoPlaneMesh.visible = false;
+      rootGroup.add(photoPlaneMesh);
+      let photoPlaneW = 5.2;
+      let photoPlaneH = 5.2;
+      let photoReveal = 0;
+
+      let currentShape = 'tree'; // 'tree' | 'nebula' | 'greeting' | 'photo'
+      let currentPaletteIdx = 0;
+      function applyPalette(idx) {
+        currentPaletteIdx = idx;
+        const pal = PALETTES[idx];
+        const cAttr = mainGeo.getAttribute('color');
+        const tmp = new THREE.Color();
+
+        for (let i = 0; i < N; i++) {
+          const w = colorWeights[i * 2];
+          const role = colorWeights[i * 2 + 1];
+          if (role === 2) {
+            tmp.copy(pal.topper);
+          } else if (role === 1) {
+            tmp.copy(pal.garland);
+          } else if (w > 0.85) {
+            tmp.copy(pal.secondary).lerp(pal.highlight, (w - 0.85) / 0.15);
+          } else {
+            tmp.copy(pal.primary).lerp(pal.secondary, w / 0.85);
+          }
+          paletteColors[i * 3] = tmp.r;
+          paletteColors[i * 3 + 1] = tmp.g;
+          paletteColors[i * 3 + 2] = tmp.b;
+          if (currentShape !== 'photo') {
+            colors[i * 3] = tmp.r;
+            colors[i * 3 + 1] = tmp.g;
+            colors[i * 3 + 2] = tmp.b;
+          }
+        }
+        cAttr.needsUpdate = true;
+
+        document.getElementById('palette-swatch').style.background = pal.swatch;
+        document.getElementById('palette-name').textContent = pal.name;
+      }
+      applyPalette(0);
+
+      // Background Stars
+      const starGeo = new THREE.BufferGeometry();
+      const starPos = new Float32Array(QUALITY.starCount * 3);
+      for (let i = 0; i < QUALITY.starCount; i++) {
+        starPos[i * 3] = (Math.random() - 0.5) * 65;
+        starPos[i * 3 + 1] = Math.random() * 34 - 5;
+        starPos[i * 3 + 2] = -12 - Math.random() * 35;
+      }
+      starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+      const starPoints = new THREE.Points(
+        starGeo,
+        new THREE.PointsMaterial({
+          size: 0.18,
+          map: glowTex,
+          color: 0xcbe8ff,
+          transparent: true,
+          opacity: 0.55,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      scene.add(starPoints);
+
+      // Falling Snow
+      const snowGeo = new THREE.BufferGeometry();
+      const snowPos = new Float32Array(QUALITY.snowCount * 3);
+      const snowVel = new Float32Array(QUALITY.snowCount);
+      for (let i = 0; i < QUALITY.snowCount; i++) {
+        snowPos[i * 3] = (Math.random() - 0.5) * 24;
+        snowPos[i * 3 + 1] = Math.random() * 16 - 1;
+        snowPos[i * 3 + 2] = (Math.random() - 0.5) * 20;
+        snowVel[i] = 0.55 + Math.random() * 0.95;
+      }
+      snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+      const snowPoints = new THREE.Points(
+        snowGeo,
+        new THREE.PointsMaterial({
+          size: 0.14,
+          map: glowTex,
+          color: 0xf6fbff,
+          transparent: true,
+          opacity: 0.68,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      scene.add(snowPoints);
+
+      // Interactive Gift Boxes under the Tree
+      const giftGroup = new THREE.Group();
+      rootGroup.add(giftGroup);
+      const giftMeshes = [];
+      const giftSpecs = [
+        { x: -1.15, z: 0.85, s: 0.44, box: 0x3b82f6, rib: 0xfef08a, rot: 0.28 },
+        { x: 1.05, z: 0.92, s: 0.48, box: 0xef4444, rib: 0xfde047, rot: -0.35 },
+        { x: 0.18, z: 1.35, s: 0.38, box: 0x10b981, rib: 0xfef9c3, rot: 0.12 },
+        { x: -0.62, z: -1.05, s: 0.42, box: 0x8b5cf6, rib: 0xfbcfe8, rot: 0.52 },
+        { x: 0.85, z: -0.88, s: 0.40, box: 0xec4899, rib: 0xfef08a, rot: -0.22 }
+      ];
+
+      giftSpecs.forEach((spec, idx) => {
+        const g = new THREE.Group();
+        const boxGeo = new THREE.BoxGeometry(spec.s, spec.s * 0.85, spec.s);
+        const boxMat = new THREE.MeshStandardMaterial({ color: spec.box, roughness: 0.38, metalness: 0.15 });
+        const boxMesh = new THREE.Mesh(boxGeo, boxMat);
+        boxMesh.userData = { giftIndex: idx };
+        g.add(boxMesh);
+        giftMeshes.push(boxMesh);
+
+        const ribMat = new THREE.MeshStandardMaterial({ color: spec.rib, roughness: 0.25, metalness: 0.45, emissive: spec.rib, emissiveIntensity: 0.18 });
+        const r1 = new THREE.Mesh(new THREE.BoxGeometry(spec.s * 1.03, spec.s * 0.88, spec.s * 0.18), ribMat);
+        const r2 = new THREE.Mesh(new THREE.BoxGeometry(spec.s * 0.18, spec.s * 0.88, spec.s * 1.03), ribMat);
+        r1.userData = { giftIndex: idx };
+        r2.userData = { giftIndex: idx };
+        g.add(r1, r2);
+        giftMeshes.push(r1, r2);
+
+        g.position.set(spec.x, spec.s * 0.425 + 0.05, spec.z);
+        g.rotation.y = spec.rot;
+        giftGroup.add(g);
+      });
+
+      // =========================================================
+      // 5. STATE, INTERACTION & MORPH LOOP
+      // =========================================================
+      let topperMode = 'star';   // 'star' | 'heart'
+      let spreadAmount = 0;      // 0..1
+      let rotVelocity = 0.22;    // gentle idle spin
+      let manualDrag = false;
+      let lastPointerX = 0;
+      let pointerDownPos = { x: 0, y: 0 };
+      let entranceTimer = 0;
+
+      function setShape(shape, silent) {
+        if (!['tree', 'nebula', 'greeting', 'photo'].includes(shape)) return;
+        if (shape === 'photo' && !hasUserPhoto) return;
+        currentShape = shape;
+        document.querySelectorAll('.shape-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.shape === shape);
+        });
+        if (!silent) {
+          const labels = { tree: 'Christmas Tree', nebula: 'Starlight Nebula', greeting: 'Merry Christmas', photo: 'Your Picture' };
+          showToast('Morphed to ' + labels[shape]);
+        }
+      }
+
+      function buildPhotoTargetsFromImage(img) {
+        const maxDim = 150;
+        const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+        photoPlaneW = aspect >= 1 ? 5.4 : 5.4 * aspect;
+        photoPlaneH = aspect >= 1 ? 5.4 / aspect : 5.4;
+        photoPlaneMesh.scale.set(photoPlaneW, photoPlaneH, 1);
+
+        if (photoPlaneMat.map) photoPlaneMat.map.dispose();
+        const texSize = 512;
+        const tw = aspect >= 1 ? texSize : Math.max(64, Math.round(texSize * aspect));
+        const th = aspect >= 1 ? Math.max(64, Math.round(texSize / aspect)) : texSize;
+        const texCanvas = document.createElement('canvas');
+        texCanvas.width = tw;
+        texCanvas.height = th;
+        texCanvas.getContext('2d').drawImage(img, 0, 0, tw, th);
+        const tex = new THREE.CanvasTexture(texCanvas);
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        tex.needsUpdate = true;
+        photoPlaneMat.map = tex;
+        photoPlaneMat.needsUpdate = true;
+
+        const w = aspect >= 1 ? maxDim : Math.max(40, Math.round(maxDim * aspect));
+        const h = aspect >= 1 ? Math.max(40, Math.round(maxDim / aspect)) : maxDim;
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        const data = ctx.getImageData(0, 0, w, h).data;
+
+        const pts = [];
+        for (let py = 0; py < h; py++) {
+          for (let px = 0; px < w; px++) {
+            const idx = (py * w + px) * 4;
+            const a = data[idx + 3];
+            if (a < 30) continue;
+            const r = data[idx] / 255;
+            const g = data[idx + 1] / 255;
+            const b = data[idx + 2] / 255;
+            const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            if (lum > 0.04 || Math.random() < 0.35) {
+              pts.push({
+                x: (px / Math.max(1, w - 1) - 0.5) * photoPlaneW,
+                y: 3.6 + (0.5 - py / Math.max(1, h - 1)) * photoPlaneH,
+                z: 0.03 + (lum - 0.5) * 0.12,
+                r: Math.min(1, r * 1.12 + 0.04),
+                g: Math.min(1, g * 1.12 + 0.04),
+                b: Math.min(1, b * 1.12 + 0.04)
+              });
+            }
+          }
+        }
+
+        const photoMainCount = Math.floor(N * 0.86);
+        for (let i = 0; i < N; i++) {
+          if (i < photoMainCount && pts.length > 0) {
+            const p = pts[i % pts.length];
+            photoTargets[i * 3] = p.x + (Math.random() - 0.5) * 0.025;
+            photoTargets[i * 3 + 1] = p.y + (Math.random() - 0.5) * 0.025;
+            photoTargets[i * 3 + 2] = p.z + (Math.random() - 0.5) * 0.04;
+            photoColors[i * 3] = p.r;
+            photoColors[i * 3 + 1] = p.g;
+            photoColors[i * 3 + 2] = p.b;
+          } else {
+            // Sparkling stardust frame around the edges of the photo
+            const edge = i % 4;
+            let ex = 0, ey = 0;
+            if (edge === 0) { ex = (Math.random() - 0.5) * photoPlaneW; ey = photoPlaneH * 0.5; }
+            else if (edge === 1) { ex = (Math.random() - 0.5) * photoPlaneW; ey = -photoPlaneH * 0.5; }
+            else if (edge === 2) { ex = -photoPlaneW * 0.5; ey = (Math.random() - 0.5) * photoPlaneH; }
+            else { ex = photoPlaneW * 0.5; ey = (Math.random() - 0.5) * photoPlaneH; }
+            photoTargets[i * 3] = ex + (Math.random() - 0.5) * 0.25;
+            photoTargets[i * 3 + 1] = 3.6 + ey + (Math.random() - 0.5) * 0.25;
+            photoTargets[i * 3 + 2] = (Math.random() - 0.5) * 0.25;
+            photoColors[i * 3] = 0.72;
+            photoColors[i * 3 + 1] = 0.89;
+            photoColors[i * 3 + 2] = 1.0;
+          }
+        }
+      }
+
+      function syncPhotoUI() {
+        const keepsake = document.getElementById('photo-keepsake');
+        const photoShapeBtn = document.getElementById('btn-shape-photo');
+        const previewImg = document.getElementById('settings-photo-preview');
+        const placeholder = document.getElementById('settings-photo-placeholder');
+        const removeBtn = document.getElementById('btn-remove-photo');
+
+        const showFrame = hasUserPhoto && (photoDisplayMode === 'both' || photoDisplayMode === 'frame');
+        const allowParticles = hasUserPhoto && (photoDisplayMode === 'both' || photoDisplayMode === 'particles');
+
+        keepsake.classList.toggle('hidden', !showFrame);
+        photoShapeBtn.classList.toggle('hidden', !allowParticles);
+        photoShapeBtn.classList.toggle('flex', allowParticles);
+
+        previewImg.classList.toggle('hidden', !hasUserPhoto);
+        placeholder.classList.toggle('hidden', hasUserPhoto);
+        removeBtn.classList.toggle('hidden', !hasUserPhoto);
+
+        if (!allowParticles && currentShape === 'photo') {
+          setShape('tree', true);
+        }
+      }
+
+      // Settings Modal Events
+      const settingsModal = document.getElementById('settings-modal');
+      function openSettings() {
+        settingsModal.classList.remove('hidden');
+        settingsModal.classList.add('flex');
+      }
+      function closeSettings() {
+        settingsModal.classList.add('hidden');
+        settingsModal.classList.remove('flex');
+      }
+      document.getElementById('btn-settings').addEventListener('click', openSettings);
+      document.getElementById('close-settings').addEventListener('click', closeSettings);
+      document.getElementById('btn-done-settings').addEventListener('click', closeSettings);
+
+      // Custom Gift Wishes editor
+      const wishesInput = document.getElementById('wishes-input');
+      wishesInput.value = WISHES.map(w => w.text).join('\n');
+      wishesInput.addEventListener('input', () => {
+        const lines = wishesInput.value
+          .split('\n')
+          .map(l => l.trim())
+          .filter(Boolean);
+        if (lines.length > 0) {
+          WISHES = lines.map((text, i) => ({
+            emoji: WISH_EMOJIS[i % WISH_EMOJIS.length],
+            title: 'Holiday Wish #' + (i + 1),
+            text
+          }));
+        }
+      });
+
+      // Idle Mode Blurred Letter Overlay
+      const IDLE_DELAY_MS = 18000;
+      let idleLetterEnabled = true;
+      let idleLetterVisible = false;
+      let idleOpenedAt = 0;
+      let lastActivityTime = performance.now();
+      const idleOverlay = document.getElementById('idle-letter-overlay');
+
+      function showIdleLetter() {
+        if (idleLetterVisible) return;
+        idleLetterVisible = true;
+        idleOpenedAt = performance.now();
+        idleOverlay.classList.remove('hidden');
+        idleOverlay.classList.add('flex');
+        requestAnimationFrame(() => {
+          idleOverlay.classList.remove('opacity-0');
+          idleOverlay.classList.add('opacity-100');
+        });
+      }
+
+      function hideIdleLetter() {
+        if (!idleLetterVisible) return;
+        if (performance.now() - idleOpenedAt < 700) return;
+        idleLetterVisible = false;
+        idleOverlay.classList.remove('opacity-100');
+        idleOverlay.classList.add('opacity-0');
+        setTimeout(() => {
+          if (!idleLetterVisible) {
+            idleOverlay.classList.add('hidden');
+            idleOverlay.classList.remove('flex');
+          }
+        }, 500);
+      }
+
+      function registerActivity() {
+        lastActivityTime = performance.now();
+        if (idleLetterVisible) hideIdleLetter();
+      }
+
+      ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart'].forEach(evt => {
+        window.addEventListener(evt, registerActivity, { passive: true });
+      });
+
+      document.getElementById('idle-letter-toggle').addEventListener('change', (e) => {
+        idleLetterEnabled = e.target.checked;
+        if (!idleLetterEnabled) hideIdleLetter();
+        else registerActivity();
+      });
+
+      document.getElementById('btn-preview-letter').addEventListener('click', () => {
+        closeSettings();
+        showIdleLetter();
+      });
+
+      idleOverlay.addEventListener('click', () => {
+        idleOpenedAt = 0;
+        hideIdleLetter();
+        lastActivityTime = performance.now();
+      });
+
+      const photoInput = document.getElementById('photo-input');
+      document.getElementById('btn-upload-photo').addEventListener('click', () => photoInput.click());
+
+      photoInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const dataUrl = ev.target.result;
+          const img = new Image();
+          img.onload = () => {
+            buildPhotoTargetsFromImage(img);
+            hasUserPhoto = true;
+            document.getElementById('keepsake-img').src = dataUrl;
+            document.getElementById('settings-photo-preview').src = dataUrl;
+            syncPhotoUI();
+            if (photoDisplayMode === 'particles') {
+              setShape('photo');
+            } else {
+              showToast('Picture added to your tree!');
+            }
+          };
+          img.src = dataUrl;
+        };
+        reader.readAsDataURL(file);
+        photoInput.value = '';
+      });
+
+      document.getElementById('btn-remove-photo').addEventListener('click', () => {
+        hasUserPhoto = false;
+        document.getElementById('keepsake-img').src = '';
+        document.getElementById('settings-photo-preview').src = '';
+        syncPhotoUI();
+        showToast('Picture removed');
+      });
+
+      document.querySelectorAll('.photo-mode-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          photoDisplayMode = btn.dataset.photomode;
+          document.querySelectorAll('.photo-mode-btn').forEach(b => b.classList.toggle('active', b === btn));
+          syncPhotoUI();
+        });
+      });
+
+      document.getElementById('photo-caption-input').addEventListener('input', (e) => {
+        document.getElementById('keepsake-caption').textContent = e.target.value.trim() || 'Warmest Wishes';
+      });
+
+      document.getElementById('greeting-title-input').addEventListener('input', (e) => {
+        document.querySelector('.hud-header h1').textContent = e.target.value.trim() || 'Merry Christmas';
+      });
+
+      document.getElementById('photo-keepsake').addEventListener('click', () => {
+        if (hasUserPhoto && (photoDisplayMode === 'both' || photoDisplayMode === 'particles')) {
+          setShape(currentShape === 'photo' ? 'tree' : 'photo');
+        }
+      });
+
+      document.querySelectorAll('.shape-btn').forEach(btn => {
+        btn.addEventListener('click', () => setShape(btn.dataset.shape));
+      });
+
+      const spreadSlider = document.getElementById('spread-slider');
+      spreadSlider.addEventListener('input', (e) => {
+        spreadAmount = Number(e.target.value) / 100;
+      });
+
+      document.getElementById('btn-palette').addEventListener('click', () => {
+        applyPalette((currentPaletteIdx + 1) % PALETTES.length);
+      });
+
+      document.getElementById('btn-topper').addEventListener('click', () => {
+        topperMode = topperMode === 'star' ? 'heart' : 'star';
+        assignTopperTargets(topperMode);
+        document.getElementById('btn-topper').textContent = topperMode === 'star' ? '⭐ Star' : '💖 Heart';
+      });
+
+      document.getElementById('btn-replay').addEventListener('click', () => {
+        entranceTimer = 0;
+        camera.position.copy(camStart);
+        for (let i = 0; i < N; i++) {
+          positions[i * 3] = nebulaTargets[i * 3] * 1.35;
+          positions[i * 3 + 1] = nebulaTargets[i * 3 + 1] + 2.2;
+          positions[i * 3 + 2] = nebulaTargets[i * 3 + 2] * 1.35;
+        }
+        mainGeo.getAttribute('position').needsUpdate = true;
+        setShape('tree', true);
+        showToast('Replaying starlight entrance…');
+      });
+
+      // Capture Modes: 0 = normal, 1 = with-text, 2 = tree-only
+      let captureMode = 0;
+      function updateCaptureMode(next) {
+        captureMode = next;
+        document.body.classList.toggle('capture-with-text', captureMode === 1);
+        document.body.classList.toggle('capture-tree-only', captureMode === 2);
+        const labels = ['Capture', 'Text Only', 'Tree Only'];
+        document.getElementById('capture-label').textContent = labels[captureMode];
+        if (captureMode === 1) showToast('Capture mode: With greeting');
+        if (captureMode === 2) showToast('Capture mode: Tree only');
+      }
+      document.getElementById('btn-capture').addEventListener('click', () => {
+        updateCaptureMode((captureMode + 1) % 3);
+      });
+      document.getElementById('exit-capture-btn').addEventListener('click', () => {
+        updateCaptureMode(0);
+      });
+
+      document.getElementById('btn-fullscreen').addEventListener('click', () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => showToast('Fullscreen unavailable here'));
+        } else {
+          document.exitFullscreen?.();
+        }
+      });
+
+      // Pointer drag & Gift Raycast
+      const raycaster = new THREE.Raycaster();
+      const pointerNDC = new THREE.Vector2();
+
+      canvas.addEventListener('pointerdown', (e) => {
+        manualDrag = true;
+        lastPointerX = e.clientX;
+        pointerDownPos = { x: e.clientX, y: e.clientY };
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!manualDrag) return;
+        const dx = e.clientX - lastPointerX;
+        lastPointerX = e.clientX;
+        rootGroup.rotation.y += dx * 0.008;
+        rotVelocity = dx * 0.04;
+      });
+
+      window.addEventListener('pointerup', (e) => {
+        if (!manualDrag) return;
+        manualDrag = false;
+        const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+        if (dist < 6 && currentShape === 'tree') {
+          pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+          pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+          raycaster.setFromCamera(pointerNDC, camera);
+          const hits = raycaster.intersectObjects(giftMeshes, false);
+          if (hits.length > 0) {
+            openWishModal(hits[0].object.userData.giftIndex);
+          }
+        }
+      });
+
+      // Keyboard shortcuts
+      window.addEventListener('keydown', (e) => {
+        if (e.key === '1') setShape('tree');
+        else if (e.key === '2') setShape('nebula');
+        else if (e.key === '3') setShape('greeting');
+        else if (e.key === '4') setShape('photo');
+        else if (e.key === 'Escape' && captureMode !== 0) updateCaptureMode(0);
+      });
+
+      // Gift Modal
+      let activeWishIdx = 0;
+      const wishModal = document.getElementById('wish-modal');
+      function openWishModal(idx) {
+        activeWishIdx = idx % WISHES.length;
+        const w = WISHES[activeWishIdx];
+        document.getElementById('wish-emoji').textContent = w.emoji;
+        document.getElementById('wish-title').textContent = w.title;
+        document.getElementById('wish-text').textContent = w.text;
+        wishModal.classList.remove('hidden');
+        wishModal.classList.add('flex');
+      }
+      document.getElementById('close-wish').addEventListener('click', () => {
+        wishModal.classList.add('hidden');
+        wishModal.classList.remove('flex');
+      });
+      document.getElementById('next-wish').addEventListener('click', () => {
+        openWishModal(activeWishIdx + 1);
+      });
+
+      // Toast helper
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.remove('opacity-0');
+        el.classList.add('opacity-100');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.classList.remove('opacity-100');
+          el.classList.add('opacity-0');
+        }, 2200);
+      }
+
+      // =========================================================
+      // 6. SYNTHESIZED WEB AUDIO MUSIC BOX
+      // =========================================================
+      let audioCtx = null;
+      let musicPlaying = false;
+      let musicInterval = null;
+      let noteStep = 0;
+
+      // "We Wish You a Merry Christmas" melody (freq Hz, beats)
+      const MELODY = [
+        [293.66, 1], [392.00, 1], [392.00, 0.5], [440.00, 0.5], [392.00, 0.5], [369.99, 0.5],
+        [329.63, 1], [329.63, 1], [329.63, 1],
+        [440.00, 1], [440.00, 0.5], [493.88, 0.5], [440.00, 0.5], [392.00, 0.5],
+        [369.99, 1], [293.66, 1], [293.66, 1],
+        [493.88, 1], [493.88, 0.5], [523.25, 0.5], [493.88, 0.5], [440.00, 0.5],
+        [392.00, 1], [329.63, 1], [293.66, 0.5], [293.66, 0.5],
+        [329.63, 1], [440.00, 1], [369.99, 1], [392.00, 2]
+      ];
+
+      function playBellNote(freq) {
+        if (!audioCtx) return;
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const overtone = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        overtone.type = 'triangle';
+        overtone.frequency.setValueAtTime(freq * 2, now);
+
+        const overGain = audioCtx.createGain();
+        overGain.gain.setValueAtTime(0.08, now);
+        overGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.11, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
+
+        osc.connect(gain);
+        overtone.connect(overGain);
+        overGain.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start(now);
+        overtone.start(now);
+        osc.stop(now + 1.4);
+        overtone.stop(now + 1.4);
+      }
+
+      function scheduleNextNote() {
+        if (!musicPlaying) return;
+        const [freq, beats] = MELODY[noteStep % MELODY.length];
+        playBellNote(freq);
+        noteStep++;
+        musicInterval = setTimeout(scheduleNextNote, beats * 420);
+      }
+
+      document.getElementById('btn-music').addEventListener('click', () => {
+        if (!audioCtx) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new Ctx();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        musicPlaying = !musicPlaying;
+        document.getElementById('btn-music').classList.toggle('active', musicPlaying);
+        if (musicPlaying) {
+          noteStep = 0;
+          scheduleNextNote();
+          showToast('Music box playing');
+        } else {
+          clearTimeout(musicInterval);
+          showToast('Music box paused');
+        }
+      });
+
+      // =========================================================
+      // 7. LIVE CHRISTMAS COUNTDOWN
+      // =========================================================
+      function updateCountdown() {
+        const now = new Date();
+        let targetYear = now.getFullYear();
+        let target = new Date(targetYear, 11, 25, 0, 0, 0);
+        if (now > target) {
+          target = new Date(targetYear + 1, 11, 25, 0, 0, 0);
+        }
+        const diff = Math.max(0, target - now);
+        const days = Math.floor(diff / 86400000);
+        const hours = Math.floor((diff % 86400000) / 3600000);
+        const mins = Math.floor((diff % 3600000) / 60000);
+        const secs = Math.floor((diff % 60000) / 1000);
+        document.getElementById('cd-days').textContent = String(days).padStart(2, '0');
+        document.getElementById('cd-hours').textContent = String(hours).padStart(2, '0');
+        document.getElementById('cd-mins').textContent = String(mins).padStart(2, '0');
+        document.getElementById('cd-secs').textContent = String(secs).padStart(2, '0');
+      }
+      updateCountdown();
+      setInterval(updateCountdown, 1000);
+
+      // =========================================================
+      // 8. HAND GESTURE ENGINE (MediaPipe Hands)
+      // =========================================================
+      let cameraActive = false;
+      let handsDetector = null;
+      let videoStream = null;
+      let isInferring = false;
+      let lastInferenceTime = 0;
+      let pendingGesture = null;
+      let pendingFrames = 0;
+      let lostFrames = 0;
+        registerActivity();
+      let lastFistX = null;
+      let swipeHistory = [];
+      let lastSwipeTime = 0;
+
+      const videoEl = document.getElementById('webcam-video');
+      const overlayEl = document.getElementById('hand-overlay');
+      const overlayCtx = overlayEl.getContext('2d');
+      const gestureBadge = document.getElementById('gesture-badge');
+
+      const HAND_CONNECTIONS = [
+        [0,1],[1,2],[2,3],[3,4],
+        [0,5],[5,6],[6,7],[7,8],
+        [5,9],[9,10],[10,11],[11,12],
+        [9,13],[13,14],[14,15],[15,16],
+        [13,17],[17,18],[18,19],[19,20],[0,17]
+      ];
+
+      function dist2D(a, b) {
+        return Math.hypot(a.x - b.x, a.y - b.y);
+      }
+
+      function classifyHand(lm) {
+        const wrist = lm[0];
+        const palmWidth = Math.max(0.04, dist2D(lm[5], lm[17]));
+        // [tip, pip, mcp] for index, middle, ring, pinky
+        const fingers = [
+          [8, 6, 5],
+          [12, 10, 9],
+          [16, 14, 13],
+          [20, 18, 17]
+        ];
+        let extCount = 0;
+        let curlCount = 0;
+        const states = fingers.map(([tip, pip, mcp]) => {
+          const tipD = dist2D(lm[tip], wrist);
+          const pipD = Math.max(0.01, dist2D(lm[pip], wrist));
+          const mcpD = Math.max(0.01, dist2D(lm[mcp], wrist));
+          const ratioPip = tipD / pipD;
+          const ratioMcp = tipD / mcpD;
+          if (ratioPip > 1.08 && ratioMcp > 1.18) { extCount++; return 'ext'; }
+          if (ratioPip < 1.04 || ratioMcp < 1.05) { curlCount++; return 'curl'; }
+          return 'mid';
+        });
+
+        // Peace / Victory: index & middle extended with V spread, ring & pinky not extended
+        if (states[0] === 'ext' && states[1] === 'ext' && states[2] !== 'ext' && states[3] !== 'ext') {
+          const spread = dist2D(lm[8], lm[12]) / palmWidth;
+          if (spread > 0.16) return 'greeting';
+        }
+        // One Finger Up (Index): index extended, middle/ring/pinky not extended -> My Photo
+        if (states[0] === 'ext' && states[1] !== 'ext' && states[2] !== 'ext' && states[3] !== 'ext') {
+          return 'photo';
+        }
+        if (extCount >= 3 && curlCount === 0) return 'nebula';
+        if (curlCount >= 3 && extCount === 0) return 'tree';
+        return 'hold';
+      }
+
+      function drawHandSkeleton(lm) {
+        const w = videoEl.videoWidth || 192;
+        const h = videoEl.videoHeight || 144;
+        if (overlayEl.width !== w) overlayEl.width = w;
+        if (overlayEl.height !== h) overlayEl.height = h;
+        overlayCtx.clearRect(0, 0, w, h);
+        if (!lm) return;
+
+        overlayCtx.strokeStyle = 'rgba(91, 168, 255, 0.78)';
+        overlayCtx.lineWidth = Math.max(1.5, w * 0.008);
+        overlayCtx.beginPath();
+        for (let i = 0; i < HAND_CONNECTIONS.length; i++) {
+          const [a, b] = HAND_CONNECTIONS[i];
+          overlayCtx.moveTo(lm[a].x * w, lm[a].y * h);
+          overlayCtx.lineTo(lm[b].x * w, lm[b].y * h);
+        }
+        overlayCtx.stroke();
+
+        overlayCtx.fillStyle = '#f6fbff';
+        const r = Math.max(2, w * 0.012);
+        for (let i = 0; i < lm.length; i++) {
+          overlayCtx.beginPath();
+          overlayCtx.arc(lm[i].x * w, lm[i].y * h, r, 0, Math.PI * 2);
+          overlayCtx.fill();
+        }
+      }
+
+      function onHandResults(results) {
+        const hands = results.multiHandLandmarks;
+        if (!hands || hands.length === 0) {
+          lostFrames++;
+          drawHandSkeleton(null);
+          if (lostFrames >= 8) {
+            lastFistX = null;
+            swipeHistory = [];
+            gestureBadge.textContent = 'Bring hand into view…';
+          }
+          return;
+        }
+
+        lostFrames = 0;
+        const lm = hands[0];
+        drawHandSkeleton(lm);
+
+        const gesture = classifyHand(lm);
+        const handX = lm[9].x; // middle MCP as stable center
+        const now = performance.now();
+
+        // 3-frame stability check for shape switching
+        if (gesture !== 'hold') {
+          if (gesture === pendingGesture) {
+            pendingFrames++;
+          } else {
+            pendingGesture = gesture;
+            pendingFrames = 1;
+          }
+          if (pendingFrames >= 3 && gesture !== currentShape) {
+            setShape(gesture);
+          }
+        } else {
+          pendingFrames = 0;
+        }
+
+        // Motion controls: Fist horizontal drag OR non-fist quick swipe
+        if (gesture === 'tree') {
+          if (lastFistX !== null) {
+            const dx = handX - lastFistX;
+            if (Math.abs(dx) > 0.006) {
+              // Mirrored webcam: moving hand right decreases x in raw image -> invert for natural spin
+              rootGroup.rotation.y -= dx * 5.2;
+              rotVelocity = -dx * 12;
+            }
+          }
+          lastFistX = handX;
+          swipeHistory = [];
+          gestureBadge.textContent = '✊ Fist · Tree & Drag';
+        } else {
+          lastFistX = null;
+          swipeHistory.push({ x: handX, t: now });
+          swipeHistory = swipeHistory.filter(p => now - p.t <= 340);
+          if (swipeHistory.length >= 2 && now - lastSwipeTime > 480) {
+            const dx = swipeHistory[swipeHistory.length - 1].x - swipeHistory[0].x;
+            if (Math.abs(dx) > 0.10) {
+              rotVelocity = -Math.sign(dx) * 3.4;
+              lastSwipeTime = now;
+              swipeHistory = [];
+            }
+          }
+          if (gesture === 'nebula') gestureBadge.textContent = '🖐️ Open Palm · Nebula';
+          else if (gesture === 'greeting') gestureBadge.textContent = '✌️ Peace · Greeting';
+          else if (gesture === 'photo') gestureBadge.textContent = hasUserPhoto ? '☝️ Point · My Photo' : '☝️ Upload a photo in ⚙️ Settings';
+          else gestureBadge.textContent = '✋ Tracking hand…';
+        }
+      }
+
+      async function toggleCamera() {
+        const camBtnLabel = document.getElementById('cam-btn-label');
+        const camDot = document.getElementById('cam-dot');
+        const camCard = document.getElementById('cam-card');
+
+        if (cameraActive) {
+          cameraActive = false;
+          if (videoStream) {
+            videoStream.getTracks().forEach(t => t.stop());
+            videoStream = null;
+          }
+          camCard.classList.add('hidden');
+          camBtnLabel.textContent = 'Enable Hand Gestures';
+          camDot.className = 'w-2 h-2 rounded-full bg-slate-400';
+          document.getElementById('btn-camera').classList.remove('active');
+          return;
+        }
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('Camera API unavailable — use buttons or drag');
+          return;
+        }
+
+        try {
+          camBtnLabel.textContent = 'Starting Camera…';
+          videoStream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 320 }, height: { ideal: 240 }, facingMode: 'user' },
+            audio: false
+          });
+          videoEl.srcObject = videoStream;
+          await videoEl.play();
+
+          if (typeof window.Hands !== 'function') {
+            throw new Error('HAND_LIB_UNAVAILABLE');
+          }
+
+          camCard.classList.remove('hidden');
+          gestureBadge.textContent = 'Loading hand model…';
+
+          if (!handsDetector) {
+            handsDetector = new window.Hands({
+              locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}`
+            });
+            handsDetector.setOptions({
+              maxNumHands: 1,
+              modelComplexity: 1,
+              minDetectionConfidence: 0.6,
+              minTrackingConfidence: 0.55
+            });
+            handsDetector.onResults(onHandResults);
+            if (typeof handsDetector.initialize === 'function') {
+              await handsDetector.initialize();
+            }
+          }
+
+          cameraActive = true;
+          isInferring = false;
+          camBtnLabel.textContent = 'Disable Gestures';
+          camDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+          document.getElementById('btn-camera').classList.add('active');
+          gestureBadge.textContent = 'Show your hand…';
+          showToast('Show ✊ Tree, 🖐️ Nebula, ✌️ Greeting, or ☝️ Photo');
+        } catch (err) {
+          if (videoStream) {
+            videoStream.getTracks().forEach(t => t.stop());
+            videoStream = null;
+          }
+          cameraActive = false;
+          camCard.classList.add('hidden');
+          camBtnLabel.textContent = 'Enable Hand Gestures';
+          camDot.className = 'w-2 h-2 rounded-full bg-slate-400';
+          document.getElementById('btn-camera').classList.remove('active');
+          if (err && err.message === 'HAND_LIB_UNAVAILABLE') {
+            showToast('Hand tracking script failed to load — check connection');
+          } else if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
+            showToast('Camera permission blocked — allow webcam or open file in browser');
+          } else if (err && err.name === 'NotFoundError') {
+            showToast('No webcam found — use buttons & drag');
+          } else {
+            showToast('Camera unavailable — use buttons & drag');
+          }
+        }
+      }
+
+      document.getElementById('btn-camera').addEventListener('click', toggleCamera);
+
+      // =========================================================
+      // 9. ANIMATION LOOP
+      // =========================================================
+      let prevTime = performance.now();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - prevTime) / 1000);
+        prevTime = now;
+
+        // Smooth camera entrance
+        entranceTimer += dt;
+        const camEase = 1 - Math.exp(-2.1 * dt);
+        camera.position.lerp(camTarget, camEase);
+        const lookX = window.innerWidth / window.innerHeight >= 1.15 ? -1.05 : 0;
+        camera.lookAt(lookX, 3.55, 0);
+
+        // Morph particles toward active target + spread offset
+        const targetArr =
+          currentShape === 'tree'
+            ? treeTargets
+            : currentShape === 'nebula'
+              ? nebulaTargets
+              : currentShape === 'photo'
+                ? photoTargets
+                : greetingTargets;
+        const targetColArr = currentShape === 'photo' ? photoColors : paletteColors;
+
+        const posAttr = mainGeo.getAttribute('position');
+        const colAttr = mainGeo.getAttribute('color');
+        const morphAlpha = 1 - Math.exp(-4.6 * dt);
+        const spreadScale = spreadAmount * 2.1;
+
+        for (let i = 0; i < N; i++) {
+          const ix = i * 3;
+          const tx = targetArr[ix] + scatterDirs[ix] * spreadScale;
+          const ty = targetArr[ix + 1] + scatterDirs[ix + 1] * spreadScale;
+          const tz = targetArr[ix + 2] + scatterDirs[ix + 2] * spreadScale;
+
+          positions[ix] += (tx - positions[ix]) * morphAlpha;
+          positions[ix + 1] += (ty - positions[ix + 1]) * morphAlpha;
+          positions[ix + 2] += (tz - positions[ix + 2]) * morphAlpha;
+
+          colors[ix] += (targetColArr[ix] - colors[ix]) * morphAlpha;
+          colors[ix + 1] += (targetColArr[ix + 1] - colors[ix + 1]) * morphAlpha;
+          colors[ix + 2] += (targetColArr[ix + 2] - colors[ix + 2]) * morphAlpha;
+        }
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+
+        // Gift boxes visible primarily in tree mode
+        const giftTargetScale = currentShape === 'tree' ? 1 : 0.001;
+        giftGroup.scale.lerp(new THREE.Vector3(giftTargetScale, giftTargetScale, giftTargetScale), 1 - Math.exp(-6 * dt));
+
+        // Coalesce 3D photo plane out of particles when in 'photo' mode
+        const targetReveal = (currentShape === 'photo' && hasUserPhoto && spreadAmount < 0.25) ? 1 : 0;
+        const revealSpeed = targetReveal === 1 ? 1.8 : 5.5;
+        photoReveal += (targetReveal - photoReveal) * (1 - Math.exp(-revealSpeed * dt));
+        if (photoReveal > 0.01 && hasUserPhoto) {
+          photoPlaneMesh.visible = true;
+          // Slight delayed ease-in so particles visibly gather before the crisp photo appears
+          const eased = Math.max(0, (photoReveal - 0.25) / 0.75);
+          photoPlaneMat.opacity = eased * 0.96;
+          mainMat.opacity = 0.92 - eased * 0.58;
+        } else {
+          photoPlaneMesh.visible = false;
+          photoPlaneMat.opacity = 0;
+          mainMat.opacity += (0.92 - mainMat.opacity) * (1 - Math.exp(-5 * dt));
+        }
+
+        // Gentle rotation & inertial damping
+        if (!manualDrag) {
+          if (currentShape === 'greeting' || currentShape === 'photo') {
+            // Keep greeting/photo readable facing forward via shortest angle
+            const twoPi = Math.PI * 2;
+            rootGroup.rotation.y = ((rootGroup.rotation.y % twoPi) + (Math.PI * 3)) % twoPi - Math.PI;
+            const targetRot = Math.sin(now * 0.0007) * 0.08;
+            rootGroup.rotation.y += (targetRot - rootGroup.rotation.y) * (1 - Math.exp(-4.5 * dt));
+            rotVelocity *= Math.exp(-4 * dt);
+          } else {
+            rootGroup.rotation.y += rotVelocity * dt;
+            rotVelocity += (0.20 - rotVelocity) * (1 - Math.exp(-1.8 * dt));
+          }
+        }
+
+        // Falling snow
+        const snowAttr = snowGeo.getAttribute('position');
+        for (let i = 0; i < QUALITY.snowCount; i++) {
+          const ix = i * 3;
+          snowPos[ix + 1] -= snowVel[i] * dt;
+          snowPos[ix] += Math.sin(now * 0.001 + i) * 0.12 * dt;
+          if (snowPos[ix + 1] < -1.5) {
+            snowPos[ix + 1] = 14.5;
+            snowPos[ix] = (Math.random() - 0.5) * 24;
+          }
+        }
+        snowAttr.needsUpdate = true;
+
+        // Non-overlapping throttled hand tracking inference (~15fps)
+        if (cameraActive && handsDetector && !isInferring && videoEl.readyState >= 2 && videoEl.videoWidth > 0 && now - lastInferenceTime > 66) {
+          lastInferenceTime = now;
+          isInferring = true;
+          handsDetector.send({ image: videoEl })
+            .catch(() => {
+              gestureBadge.textContent = 'Tracking paused — retrying…';
+            })
+            .finally(() => {
+              isInferring = false;
+            });
+        }
+
+        if (
+          idleLetterEnabled &&
+          !idleLetterVisible &&
+          settingsModal.classList.contains('hidden') &&
+          wishModal.classList.contains('hidden') &&
+          now - lastActivityTime > IDLE_DELAY_MS
+        ) {
+          showIdleLetter();
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        updateCameraFraming();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
